@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>我的个人 OKR 管理</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 React 和 ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- 引入 Babel 用于解析 JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <style>
+        body { background-color: #f9fafb; }
+        .animate-fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- 图标组件 (Inline SVGs to avoid dependencies) ---
+        const Icons = {
+            Plus: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>,
+            Trash2: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-1 1-1h6c0 0 1 0 1 1v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>,
+            ChevronLeft: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>,
+            ChevronRight: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6"/></svg>,
+            Target: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>,
+            RefreshCw: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>,
+            X: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 6 6 18"/><path d="m6 6 18 18"/></svg>,
+            Trophy: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>,
+            TrendingUp: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>,
+            Calendar: ({size=20}) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>
+        };
+
+        // --- 逻辑函数 ---
+        const generateId = () => Math.random().toString(36).substr(2, 9);
+
+        const calculateProgress = (current, target, start = 0) => {
+            if (target === start) return 100;
+            const total = target - start;
+            const done = current - start;
+            const percentage = Math.min(100, Math.max(0, (done / total) * 100));
+            return Math.round(percentage);
+        };
+
+        const getObjectiveProgress = (keyResults) => {
+            if (!keyResults || keyResults.length === 0) return 0;
+            const totalProgress = keyResults.reduce((acc, kr) => {
+                return acc + calculateProgress(kr.current, kr.target, kr.start);
+            }, 0);
+            return Math.round(totalProgress / keyResults.length);
+        };
+
+        const getDaysInMonth = (year, month) => new Date(year, month + 1, 0).getDate();
+        const getFirstDayOfMonth = (year, month) => new Date(year, month, 1).getDay();
+        const getQuarter = (date) => Math.floor((date.getMonth() + 3) / 3);
+
+        // --- 组件 ---
+
+        const CalendarWidget = () => {
+            const [currentDate, setCurrentDate] = useState(new Date());
+            const [viewMode, setViewMode] = useState('week'); 
+            const today = new Date();
+
+            const year = currentDate.getFullYear();
+            const month = currentDate.getMonth();
+            const quarter = getQuarter(currentDate);
+
+            const monthNames = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
+            const weekDays = ["日", "一", "二", "三", "四", "五", "六"];
+
+            const handlePrev = () => {
+                if (viewMode === 'month') {
+                    setCurrentDate(new Date(year, month - 1, 1));
+                } else {
+                    const newDate = new Date(currentDate);
+                    newDate.setDate(currentDate.getDate() - 7);
+                    setCurrentDate(newDate);
+                }
+            };
+
+            const handleNext = () => {
+                if (viewMode === 'month') {
+                    setCurrentDate(new Date(year, month + 1, 1));
+                } else {
+                    const newDate = new Date(currentDate);
+                    newDate.setDate(currentDate.getDate() + 7);
+                    setCurrentDate(newDate);
+                }
+            };
+
+            const goToToday = () => setCurrentDate(new Date());
+
+            const renderDays = () => {
+                const days = [];
+                
+                if (viewMode === 'month') {
+                    const daysInMonth = getDaysInMonth(year, month);
+                    const firstDay = getFirstDayOfMonth(year, month);
+                    for (let i = 0; i < firstDay; i++) {
+                        days.push(<div key={`empty-${i}`} className="h-10 w-10"></div>);
+                    }
+                    for (let i = 1; i <= daysInMonth; i++) {
+                        const isToday = i === today.getDate() && month === today.getMonth() && year === today.getFullYear();
+                        days.push(
+                            <div key={i} onClick={() => setCurrentDate(new Date(year, month, i))}
+                                className={`h-10 w-10 flex items-center justify-center rounded-full text-sm cursor-pointer transition-all ${isToday ? 'bg-indigo-600 text-white font-bold shadow-md' : 'text-gray-700 hover:bg-indigo-50 hover:text-indigo-600'}`}>
+                                {i}
+                            </div>
+                        );
+                    }
+                } else {
+                    const currentDayOfWeek = currentDate.getDay();
+                    const startOfWeek = new Date(currentDate);
+                    startOfWeek.setDate(currentDate.getDate() - currentDayOfWeek);
+                    for (let i = 0; i < 7; i++) {
+                        const dayDate = new Date(startOfWeek);
+                        dayDate.setDate(startOfWeek.getDate() + i);
+                        const isToday = dayDate.toDateString() === today.toDateString();
+                        const isSelected = dayDate.toDateString() === currentDate.toDateString();
+                        const isDifferentMonth = dayDate.getMonth() !== month;
+
+                        days.push(
+                            <div key={`week-${i}`} onClick={() => setCurrentDate(dayDate)}
+                                className={`h-10 w-10 flex items-center justify-center rounded-full text-sm cursor-pointer transition-all relative
+                                    ${isToday ? 'bg-indigo-600 text-white font-bold shadow-md' : isSelected ? 'bg-indigo-100 text-indigo-700 font-semibold' : 'text-gray-700 hover:bg-indigo-50'}
+                                    ${isDifferentMonth && !isToday && !isSelected ? 'opacity-40' : ''}`}>
+                                {dayDate.getDate()}
+                                {isSelected && !isToday && (<div className="absolute bottom-1 w-1 h-1 bg-indigo-400 rounded-full"></div>)}
+                            </div>
+                        );
+                    }
+                }
+                return days;
+            };
+
+            return (
+                <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 mb-6 transition-all hover:shadow-md">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between mb-4 gap-4">
+                        <div className="flex items-center gap-3">
+                            <div className="bg-indigo-50 text-indigo-600 p-2 rounded-lg"><Icons.Calendar size={20} /></div>
+                            <div>
+                                <h3 className="font-bold text-gray-800 flex items-center gap-2 text-lg">
+                                    {year}年 {monthNames[month]}
+                                    <span className="text-xs bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded border border-gray-200 font-medium">Q{quarter}</span>
+                                </h3>
+                                <p className="text-xs text-gray-400">{viewMode === 'month' ? '月度概览' : '本周视图'}</p>
+                            </div>
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-2 bg-gray-50 p-1 rounded-lg border border-gray-100 w-full sm:w-auto">
+                            <div className="flex bg-white rounded-md shadow-sm border border-gray-200 mr-2 overflow-hidden">
+                                <button onClick={() => setViewMode('month')} className={`px-3 py-1 text-xs font-medium transition-colors ${viewMode === 'month' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-500 hover:bg-gray-50'}`}>月</button>
+                                <div className="w-px bg-gray-200"></div>
+                                <button onClick={() => setViewMode('week')} className={`px-3 py-1 text-xs font-medium transition-colors ${viewMode === 'week' ? 'bg-indigo-50 text-indigo-700' : 'text-gray-500 hover:bg-gray-50'}`}>周</button>
+                            </div>
+                            <div className="flex items-center">
+                                <button onClick={handlePrev} className="p-1.5 hover:bg-white hover:shadow-sm rounded-md text-gray-500 transition-all"><Icons.ChevronLeft size={16}/></button>
+                                <button onClick={goToToday} className="text-xs font-medium text-indigo-600 hover:bg-indigo-50 px-2 py-1 rounded transition-colors mx-1">今天</button>
+                                <button onClick={handleNext} className="p-1.5 hover:bg-white hover:shadow-sm rounded-md text-gray-500 transition-all"><Icons.ChevronRight size={16}/></button>
+                            </div>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-7 gap-1 justify-items-center">
+                        {weekDays.map(day => (<div key={day} className="h-8 w-full flex items-center justify-center text-xs font-bold text-gray-400 uppercase">{day}</div>))}
+                        {renderDays()}
+                    </div>
+                </div>
+            );
+        };
+
+        const ProgressBar = ({ percentage, colorClass = "bg-blue-600" }) => (
+            <div className="w-full bg-gray-200 rounded-full h-2.5 mt-2 overflow-hidden">
+                <div className={`h-2.5 rounded-full transition-all duration-500 ease-out ${percentage >= 100 ? 'bg-green-500' : colorClass}`} style={{ width: `${percentage}%` }}></div>
+            </div>
+        );
+
+        const KeyResultItem = ({ kr, onUpdate, onDelete }) => {
+            const [isEditing, setIsEditing] = useState(false);
+            const [editValues, setEditValues] = useState({ ...kr });
+            const progress = calculateProgress(kr.current, kr.target, kr.start);
+
+            const handleSave = () => {
+                onUpdate(kr.id, { ...editValues, current: Number(editValues.current), target: Number(editValues.target), start: Number(editValues.start) });
+                setIsEditing(false);
+            };
+
+            if (isEditing) {
+                return (
+                    <div className="bg-gray-50 p-3 rounded-lg border border-gray-200 mb-2 animate-fade-in">
+                        <div className="flex flex-col gap-2">
+                            <input type="text" value={editValues.title} onChange={(e) => setEditValues({ ...editValues, title: e.target.value })} className="w-full p-1 border rounded text-sm" placeholder="关键结果名称" />
+                            <div className="flex items-center gap-2 text-sm text-gray-600">
+                                <span>起始:</span><input type="number" value={editValues.start} onChange={(e) => setEditValues({ ...editValues, start: e.target.value })} className="w-16 p-1 border rounded" />
+                                <span>当前:</span><input type="number" value={editValues.current} onChange={(e) => setEditValues({ ...editValues, current: e.target.value })} className="w-16 p-1 border rounded font-bold text-blue-600" />
+                                <span>目标:</span><input type="number" value={editValues.target} onChange={(e) => setEditValues({ ...editValues, target: e.target.value })} className="w-16 p-1 border rounded" />
+                                <span className="text-gray-400">单位:</span><input type="text" value={editValues.unit} onChange={(e) => setEditValues({ ...editValues, unit: e.target.value })} className="w-12 p-1 border rounded" placeholder="%" />
+                            </div>
+                            <div className="flex justify-end gap-2 mt-1">
+                                <button onClick={() => setIsEditing(false)} className="text-xs text-gray-500 hover:text-gray-700 px-2 py-1">取消</button>
+                                <button onClick={handleSave} className="text-xs bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700">保存</button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="group flex flex-col py-3 border-b border-gray-100 last:border-0 hover:bg-slate-50 px-2 rounded transition-colors">
+                    <div className="flex justify-between items-center mb-1">
+                        <span className={`text-sm font-medium ${progress >= 100 ? 'text-green-600 line-through opacity-70' : 'text-gray-700'}`}>{kr.title}</span>
+                        <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button onClick={() => setIsEditing(true)} className="text-gray-400 hover:text-blue-600"><Icons.RefreshCw size={14} /></button>
+                            <button onClick={() => onDelete(kr.id)} className="text-gray-400 hover:text-red-500"><Icons.Trash2 size={14} /></button>
+                        </div>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-gray-500 mb-1">
+                        <div className="flex-1">
+                            <div className="flex justify-between mb-1">
+                                <span>{kr.current} / {kr.target} {kr.unit}</span>
+                                <span className={`font-bold ${progress >= 100 ? 'text-green-600' : 'text-blue-600'}`}>{progress}%</span>
+                            </div>
+                            <div className="w-full bg-gray-200 rounded-full h-1.5">
+                                <div className={`h-1.5 rounded-full transition-all duration-500 ${progress >= 100 ? 'bg-green-500' : 'bg-blue-400'}`} style={{ width: `${progress}%` }}></div>
+                            </div>
+                        </div>
+                        <div className="flex gap-1">
+                            <button onClick={() => onUpdate(kr.id, { ...kr, current: Math.min(kr.target, kr.current + 1) })} className="p-1 bg-white border border-gray-200 rounded hover:bg-gray-50 text-gray-600 shadow-sm" disabled={kr.current >= kr.target}>+1</button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const ObjectiveCard = ({ objective, onUpdate, onDelete, onAddKR, onUpdateKR, onDeleteKR }) => {
+            const [isExpanded, setIsExpanded] = useState(true);
+            const progress = getObjectiveProgress(objective.keyResults);
+
+            return (
+                <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden transition-all hover:shadow-md mb-4">
+                    <div className="p-5">
+                        <div className="flex justify-between items-start">
+                            <div className="flex-1 cursor-pointer" onClick={() => setIsExpanded(!isExpanded)}>
+                                <div className="flex items-center gap-2 mb-1">
+                                    <div className={`p-1.5 rounded-md ${progress >= 100 ? 'bg-green-100 text-green-600' : 'bg-indigo-100 text-indigo-600'}`}><Icons.Target size={18} /></div>
+                                    <h3 className="text-lg font-bold text-gray-800">{objective.title}</h3>
+                                </div>
+                                <p className="text-sm text-gray-500 ml-9 line-clamp-1">{objective.description || "暂无描述"}</p>
+                            </div>
+                            <div className="flex items-center gap-3 ml-4">
+                                <div className="text-right"><span className={`text-xl font-bold ${progress >= 100 ? 'text-green-600' : 'text-indigo-600'}`}>{progress}%</span></div>
+                                <button onClick={() => onDelete(objective.id)} className="text-gray-300 hover:text-red-500 transition-colors p-1"><Icons.X size={18} /></button>
+                            </div>
+                        </div>
+                        <ProgressBar percentage={progress} colorClass="bg-indigo-500" />
+                    </div>
+                    {isExpanded && (
+                        <div className="bg-gray-50/50 border-t border-gray-100 p-4">
+                            <div className="flex justify-between items-center mb-2">
+                                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">关键结果 (Key Results)</h4>
+                                <button onClick={() => onAddKR(objective.id)} className="flex items-center gap-1 text-xs font-medium text-indigo-600 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2 py-1 rounded transition-colors"><Icons.Plus size={14} /> 添加 KR</button>
+                            </div>
+                            <div className="space-y-1">
+                                {objective.keyResults.length === 0 ? (
+                                    <div className="text-center py-4 text-sm text-gray-400 italic">点击上方按钮添加具体的关键结果来追踪进度</div>
+                                ) : (
+                                    objective.keyResults.map(kr => (<KeyResultItem key={kr.id} kr={kr} onUpdate={(krid, data) => onUpdateKR(objective.id, krid, data)} onDelete={(krid) => onDeleteKR(objective.id, krid)} />))
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const DashboardStats = ({ objectives }) => {
+            const totalObjectives = objectives.length;
+            const completedObjectives = objectives.filter(obj => getObjectiveProgress(obj.keyResults) >= 100).length;
+            const totalProgress = totalObjectives === 0 ? 0 : Math.round(objectives.reduce((acc, obj) => acc + getObjectiveProgress(obj.keyResults), 0) / totalObjectives);
+
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                    <div className="bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl p-4 text-white shadow-lg shadow-blue-200">
+                        <div className="flex items-center gap-3 mb-1"><div className="p-2 bg-white/20 rounded-lg"><Icons.TrendingUp size={20} /></div><span className="text-sm font-medium text-blue-100">总进度</span></div>
+                        <div className="text-3xl font-bold">{totalProgress}%</div>
+                        <div className="text-xs text-blue-100 mt-1">所有目标的加权平均</div>
+                    </div>
+                    <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col justify-center">
+                        <div className="flex items-center gap-2 text-gray-500 mb-1"><Icons.Target size={16} /><span className="text-sm">活跃目标</span></div>
+                        <div className="text-2xl font-bold text-gray-800">{totalObjectives} <span className="text-sm font-normal text-gray-400">个</span></div>
+                    </div>
+                    <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-col justify-center">
+                        <div className="flex items-center gap-2 text-gray-500 mb-1"><Icons.Trophy size={16} /><span className="text-sm">已达成</span></div>
+                        <div className="text-2xl font-bold text-gray-800">{completedObjectives} <span className="text-sm font-normal text-gray-400">个</span></div>
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [objectives, setObjectives] = useState(() => {
+                const saved = localStorage.getItem('my_okrs');
+                if (saved) return JSON.parse(saved);
+                return [
+                    {
+                        id: '1',
+                        title: '提升个人技术能力',
+                        description: '在Q4学习并掌握新的前端框架与后端基础，提升职场竞争力',
+                        keyResults: [
+                            { id: 'kr1', title: '完成 React 高级课程', start: 0, current: 6, target: 10, unit: '章' },
+                            { id: 'kr2', title: '阅读技术书籍', start: 0, current: 1, target: 3, unit: '本' },
+                            { id: 'kr3', title: 'Github 提交次数', start: 0, current: 150, target: 500, unit: '次' }
+                        ]
+                    },
+                    {
+                        id: '2',
+                        title: '保持身心健康',
+                        description: '建立良好的生活习惯，保证工作与生活的平衡',
+                        keyResults: [
+                            { id: 'kr4', title: '每周跑步里程', start: 0, current: 15, target: 30, unit: 'km' },
+                            { id: 'kr5', title: '体重控制 (75kg -> 70kg)', start: 75, current: 72, target: 70, unit: 'kg' },
+                            { id: 'kr6', title: '每日冥想练习', start: 0, current: 5, target: 30, unit: '分钟' }
+                        ]
+                    }
+                ];
+            });
+
+            const [showAddModal, setShowAddModal] = useState(false);
+            const [newObjTitle, setNewObjTitle] = useState("");
+            const [newObjDesc, setNewObjDesc] = useState("");
+
+            useEffect(() => {
+                localStorage.setItem('my_okrs', JSON.stringify(objectives));
+            }, [objectives]);
+
+            const addObjective = () => {
+                if (!newObjTitle.trim()) return;
+                const newObj = { id: generateId(), title: newObjTitle, description: newObjDesc, keyResults: [] };
+                setObjectives([newObj, ...objectives]);
+                setNewObjTitle(""); setNewObjDesc(""); setShowAddModal(false);
+            };
+
+            const deleteObjective = (id) => {
+                if (window.confirm('确定要删除这个目标吗？')) setObjectives(objectives.filter(o => o.id !== id));
+            };
+
+            const updateObjective = (id, data) => {
+                setObjectives(objectives.map(o => o.id === id ? { ...o, ...data } : o));
+            };
+
+            const addKeyResult = (objectiveId) => {
+                const newKR = { id: generateId(), title: '新关键结果', start: 0, current: 0, target: 100, unit: '%' };
+                setObjectives(objectives.map(o => o.id === objectiveId ? { ...o, keyResults: [...o.keyResults, newKR] } : o));
+            };
+
+            const updateKeyResult = (objectiveId, krId, data) => {
+                setObjectives(objectives.map(o => {
+                    if (o.id === objectiveId) {
+                        const updatedKRs = o.keyResults.map(kr => kr.id === krId ? { ...kr, ...data } : kr);
+                        return { ...o, keyResults: updatedKRs };
+                    }
+                    return o;
+                }));
+            };
+
+            const deleteKeyResult = (objectiveId, krId) => {
+                setObjectives(objectives.map(o => o.id === objectiveId ? { ...o, keyResults: o.keyResults.filter(k => k.id !== krId) } : o));
+            };
+
+            return (
+                <div className="min-h-screen bg-gray-50 font-sans text-gray-900 p-4 md:p-8">
+                    <div className="max-w-3xl mx-auto">
+                        <div className="flex justify-between items-center mb-8">
+                            <div><h1 className="text-3xl font-extrabold text-gray-800 tracking-tight">我的 OKR</h1><p className="text-gray-500 mt-1">Stay focused. Measure what matters.</p></div>
+                            <button onClick={() => setShowAddModal(true)} className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium shadow-md hover:shadow-lg transition-all flex items-center gap-2"><Icons.Plus size={20} /><span className="hidden md:inline">新建目标</span></button>
+                        </div>
+                        <CalendarWidget />
+                        <DashboardStats objectives={objectives} />
+                        <div className="space-y-6">
+                            {objectives.length === 0 ? (
+                                <div className="text-center py-20 bg-white rounded-xl border border-dashed border-gray-300">
+                                    <Icons.Target className="mx-auto text-gray-300 mb-4" size={48} />
+                                    <h3 className="text-lg font-medium text-gray-600">还没有设定的目标</h3>
+                                    <p className="text-gray-400 mb-6">开始设定您的第一个 OKR 吧</p>
+                                    <button onClick={() => setShowAddModal(true)} className="text-indigo-600 font-medium hover:underline">立即创建</button>
+                                </div>
+                            ) : (
+                                objectives.map(obj => (<ObjectiveCard key={obj.id} objective={obj} onDelete={deleteObjective} onUpdate={updateObjective} onAddKR={addKeyResult} onUpdateKR={updateKeyResult} onDeleteKR={deleteKeyResult} />))
+                            )}
+                        </div>
+                        <div className="mt-12 text-center text-xs text-gray-400"><p>数据已自动保存在本地</p></div>
+                    </div>
+                    {showAddModal && (
+                        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 animate-in fade-in duration-200">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 transform transition-all scale-100">
+                                <div className="flex justify-between items-center mb-4"><h2 className="text-xl font-bold text-gray-800">新建目标 (Objective)</h2><button onClick={() => setShowAddModal(false)} className="text-gray-400 hover:text-gray-600"><Icons.X size={24} /></button></div>
+                                <div className="space-y-4">
+                                    <div><label className="block text-sm font-medium text-gray-700 mb-1">目标标题</label><input autoFocus type="text" className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all" placeholder="例如：成功发布个人产品 v1.0" value={newObjTitle} onChange={e => setNewObjTitle(e.target.value)} /></div>
+                                    <div><label className="block text-sm font-medium text-gray-700 mb-1">描述 (可选)</label><textarea className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none transition-all h-24 resize-none" placeholder="这个目标为什么重要？" value={newObjDesc} onChange={e => setNewObjDesc(e.target.value)} /></div>
+                                    <div className="flex gap-3 pt-2"><button onClick={() => setShowAddModal(false)} className="flex-1 py-2.5 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 font-medium transition-colors">取消</button><button onClick={addObjective} disabled={!newObjTitle.trim()} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 font-medium shadow-md disabled:opacity-50 disabled:cursor-not-allowed transition-all">创建目标</button></div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
